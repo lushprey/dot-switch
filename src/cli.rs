@@ -96,8 +96,11 @@ pub enum Command {
         /// New profile name.
         name: String,
         /// Live files to copy into the profile, as `target` paths inside $XDG_CONFIG_HOME.
-        #[arg(long, value_name = "PATH", num_args = 1.., required = true)]
+        #[arg(long, value_name = "PATH", num_args = 1.., required_unless_present = "all")]
         from_live: Vec<String>,
+        /// Automatically capture all common config directories.
+        #[arg(long, conflicts_with = "from_live")]
+        all: bool,
     },
 
     /// Edit the global config in $EDITOR.

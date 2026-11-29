@@ -96,7 +96,7 @@ target = "hypr/hyprland.conf"
     cfg.profiles_repo = profiles_repo.to_string_lossy().into_owned();
 
     let opts = dot_switch::switch::SwitchOptions::default();
-    let report = dot_switch::switch::apply_profile(&cfg, "dark", &opts).unwrap();
+    let report = dot_switch::switch::apply_profile(&cfg, "dark", &opts, None).unwrap();
     assert_eq!(report.files.len(), 1);
     assert_eq!(report.files[0].outcome, dot_switch::switch::Outcome::Created);
 
@@ -130,8 +130,8 @@ target = "app/c"
     cfg.profiles_repo = profiles_repo.to_string_lossy().into_owned();
 
     let opts = dot_switch::switch::SwitchOptions::default();
-    let _r1 = dot_switch::switch::apply_profile(&cfg, "p", &opts).unwrap();
-    let r2 = dot_switch::switch::apply_profile(&cfg, "p", &opts).unwrap();
+    let _r1 = dot_switch::switch::apply_profile(&cfg, "p", &opts, None).unwrap();
+    let r2 = dot_switch::switch::apply_profile(&cfg, "p", &opts, None).unwrap();
     assert_eq!(
         r2.files[0].outcome,
         dot_switch::switch::Outcome::AlreadyLinked,
@@ -168,7 +168,7 @@ target = "b/2.qml"
         only: Some("b/2.qml".into()),
         ..Default::default()
     };
-    let report = dot_switch::switch::apply_profile(&cfg, "p", &opts).unwrap();
+    let report = dot_switch::switch::apply_profile(&cfg, "p", &opts, None).unwrap();
     assert_eq!(report.files.len(), 1, "--only should filter to 1 file");
     assert_eq!(report.files[0].target, "b/2.qml");
 }
@@ -197,7 +197,7 @@ target = "app/c"
         dry_run: true,
         ..Default::default()
     };
-    let report = dot_switch::switch::apply_profile(&cfg, "p", &opts).unwrap();
+    let report = dot_switch::switch::apply_profile(&cfg, "p", &opts, None).unwrap();
     assert_eq!(report.files[0].outcome, dot_switch::switch::Outcome::WouldCreate);
 
     let live = xdg_config.join("app").join("c");

@@ -14,6 +14,12 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub files: Vec<FileMapping>,
+    /// Optional command to run when entering this profile (after symlinks created).
+    #[serde(default)]
+    pub on_enter: Option<String>,
+    /// Optional command to run when exiting this profile (before symlinks removed).
+    #[serde(default)]
+    pub on_exit: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -132,10 +132,12 @@ pub fn xdg_config_home() -> Result<PathBuf> {
 }
 
 /// Apply a profile: symlink every mapping in its manifest into $XDG_CONFIG_HOME.
+/// `previous_profile` is the name of the profile being switched from (if any), used for on_exit hooks.
 pub fn apply_profile(
     cfg: &Config,
     profile_name: &str,
     opts: &SwitchOptions,
+    previous_profile: Option<&str>,
 ) -> Result<SwitchReport> {
     let profiles_repo = PathBuf::from(&cfg.profiles_repo);
     let (profile_dir, manifest) = load_profile(&profiles_repo, profile_name)?;
@@ -150,9 +152,33 @@ pub fn apply_profile(
         );
     }
 
-    // Backup phase
+    // Run on_exit hook for previous profile (before removing symlinks)
+    if let Some(prev) = previous_profile {
+        if !opts.dry_run {
+            if let Ok((_prev_dir, prev_manifest)) = load_profile(&profiles_repo, prev) {
+                if let Some(cmd) = &prev_manifest.on_exit {
+                    if !cmd.trim().is_empty() {
+                        info!("running on_exit hook for '{}': `{}`", prev, cmd);
+                        let status = std::process::Command::new("sh")
+                            .arg("-c")
+                            .arg(cmd)
+                            .status()
+                            .with_context(|| format!("spawn on_exit hook: `{}`", cmd));
+                        match status {
+                            Ok(s) if s.success() => info!("on_exit hook '{}' succeeded", prev),
+                            Ok(s) => warn!("on_exit hook '{}' exited with {:?}", prev, s.code()),
+                            Err(e) => warn!("on_exit hook '{}' failed: {:#}", prev, e),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Backup phase (auto-backup on every switch, not just with --backup)
     let mut backed_up = Vec::new();
-    if opts.backup && !opts.dry_run {
+    let mut backup_dir: Option<PathBuf> = None;
+    if !opts.dry_run {
         let backups_root = Config::backups_dir()?;
         let backup = Backup::create(&backups_root)?;
         for m in &mappings {
@@ -160,7 +186,8 @@ pub fn apply_profile(
             backup.snapshot_file(&xdg, &target_rel)?;
             backed_up.push(m.target.clone());
         }
-        info!("backed up {} files to {}", backed_up.len(), backup.dir.display());
+        backup_dir = Some(backup.dir.clone());
+        info!("auto-backed up {} files to {}", backed_up.len(), backup.dir.display());
     } else if opts.backup && opts.dry_run {
         for m in &mappings {
             backed_up.push(format!("(would back up) {}", m.target));
@@ -222,6 +249,37 @@ pub fn apply_profile(
         let mut state = State::load()?;
         state.record_switch(profile_name);
         state.save()?;
+
+        // Run on_enter hook for new profile (after symlinks created)
+        if let Some(cmd) = &manifest.on_enter {
+            if !cmd.trim().is_empty() {
+                info!("running on_enter hook for '{}': `{}`", profile_name, cmd);
+                let status = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(cmd)
+                    .status()
+                    .with_context(|| format!("spawn on_enter hook: `{}`", cmd));
+                match status {
+                    Ok(s) if s.success() => info!("on_enter hook '{}' succeeded", profile_name),
+                    Ok(s) => warn!("on_enter hook '{}' exited with {:?}", profile_name, s.code()),
+                    Err(e) => warn!("on_enter hook '{}' failed: {:#}", profile_name, e),
+                }
+            }
+        }
+
+        // Auto-prune old backups
+        let backups_root = Config::backups_dir()?;
+        let removed = crate::backup::prune(&backups_root, cfg.default_backup_keep_days)?;
+        if removed > 0 {
+            info!("pruned {} old backup(s) (keep_days={})", removed, cfg.default_backup_keep_days);
+        }
+    }
+
+    // Show backup info in output if --backup flag was explicitly used
+    if opts.backup && !opts.dry_run {
+        if let Some(dir) = backup_dir {
+            info!("backup created at: {}", dir.display());
+        }
     }
 
     Ok(SwitchReport {
@@ -241,7 +299,7 @@ pub fn diff_profile(cfg: &Config, profile_name: &str, only: Option<&str>) -> Res
         force_reload: false,
         no_reload: true,
     };
-    apply_profile(cfg, profile_name, &opts)
+    apply_profile(cfg, profile_name, &opts, None)
 }
 
 /// Run a preset's reload command if any changed file matches its
@@ -329,7 +387,7 @@ pub fn apply_all(cfg: &Config, dry_run: bool) -> Result<Vec<SwitchReport>> {
         };
         // apply_all should not fail the whole run if one profile is missing a
         // source — but we let real errors bubble.
-        match apply_profile(cfg, name, &opts) {
+        match apply_profile(cfg, name, &opts, None) {
             Ok(r) => reports.push(r),
             Err(e) => warn!("apply_all: profile `{}` skipped: {:#}", name, e),
         }
@@ -338,7 +396,8 @@ pub fn apply_all(cfg: &Config, dry_run: bool) -> Result<Vec<SwitchReport>> {
 }
 
 /// Revert to the previous profile (from state history).
-pub fn revert(cfg: &Config, dry_run: bool) -> Result<Option<SwitchReport>> {
+/// `previous_profile` is the profile being reverted from (for on_exit hooks).
+pub fn revert(cfg: &Config, dry_run: bool, previous_profile: Option<&str>) -> Result<Option<SwitchReport>> {
     let mut state = State::load()?;
     let prev = match state.revert() {
         Some(p) => p,
@@ -352,7 +411,7 @@ pub fn revert(cfg: &Config, dry_run: bool) -> Result<Option<SwitchReport>> {
         no_reload: false,
         ..Default::default()
     };
-    let report = apply_profile(cfg, &prev, &opts)?;
+    let report = apply_profile(cfg, &prev, &opts, previous_profile)?;
     Ok(Some(report))
 }
 

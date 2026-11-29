@@ -79,6 +79,7 @@ impl Backup {
 }
 
 /// Prune backup directories older than `keep_days`. 0 disables pruning.
+/// Always keeps at least one backup (the most recent) if any exist.
 pub fn prune(backups_root: &Path, keep_days: u32) -> Result<usize> {
     if keep_days == 0 {
         return Ok(0);
@@ -86,9 +87,9 @@ pub fn prune(backups_root: &Path, keep_days: u32) -> Result<usize> {
     if !backups_root.exists() {
         return Ok(0);
     }
-    let now = Utc::now();
-    let mut removed = 0;
-    let cutoff = chrono::Duration::days(keep_days as i64);
+    
+    // Collect all valid backup directories with their timestamps
+    let mut backups: Vec<(PathBuf, chrono::DateTime<Utc>)> = Vec::new();
     for entry in std::fs::read_dir(backups_root)? {
         let entry = entry?;
         let path = entry.path();
@@ -96,9 +97,25 @@ pub fn prune(backups_root: &Path, keep_days: u32) -> Result<usize> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(ts) = parse_ts(&name) else {
-            continue;
-        };
+        if let Some(ts) = parse_ts(&name) {
+            backups.push((path, ts));
+        }
+    }
+    
+    // If 1 or fewer backups exist, keep them all
+    if backups.len() <= 1 {
+        return Ok(0);
+    }
+    
+    // Sort by timestamp (newest first)
+    backups.sort_by(|a, b| b.1.cmp(&a.1));
+    
+    let now = Utc::now();
+    let cutoff = chrono::Duration::days(keep_days as i64);
+    let mut removed = 0;
+    
+    // Never remove the most recent backup (index 0)
+    for (path, ts) in backups.into_iter().skip(1) {
         if now.signed_duration_since(ts) > cutoff {
             if std::fs::remove_dir_all(&path).is_ok() {
                 removed += 1;

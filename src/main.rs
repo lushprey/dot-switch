@@ -35,7 +35,7 @@ fn run_tui() -> Result<()> {
     if let Some(name) = selected {
         println!("Switching to `{}`...", name);
         let opts = SwitchOptions::default();
-        let report = apply_profile(&cfg, &name, &opts)?;
+        let report = apply_profile(&cfg, &name, &opts, None)?;
         println!("{}", report.summary_line());
         for f in &report.files {
             let mark = match f.outcome {
@@ -62,7 +62,7 @@ fn run_command(cmd: Command) -> Result<()> {
         Command::Current => cmd_current(),
         Command::Revert { dry_run } => cmd_revert(dry_run),
         Command::Snapshot { paths } => cmd_snapshot(&paths),
-        Command::New { name, from_live } => cmd_new(&name, &from_live),
+        Command::New { name, from_live, all } => cmd_new(&name, &from_live, all),
         Command::Config { action } => cmd_config(action),
         Command::Paths => cmd_paths(),
         Command::Completions { shell } => cmd_completions(shell),
@@ -109,7 +109,7 @@ fn cmd_use(
         force_reload,
         no_reload,
     };
-    let report = apply_profile(&cfg, name, &opts)?;
+    let report = apply_profile(&cfg, name, &opts, None)?;
     println!("{}", report.summary_line());
     for f in &report.files {
         let mark = match f.outcome {
@@ -179,7 +179,7 @@ fn cmd_current() -> Result<()> {
 fn cmd_revert(dry_run: bool) -> Result<()> {
     let cfg = Config::load_or_init()?;
     cfg.validate()?;
-    match revert(&cfg, dry_run)? {
+    match revert(&cfg, dry_run, None)? {
         Some(report) => {
             println!("Reverted to `{}`.", report.profile);
             println!("{}", report.summary_line());
@@ -195,7 +195,7 @@ fn cmd_snapshot(paths: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_new(name: &str, from_live: &[String]) -> Result<()> {
+fn cmd_new(name: &str, from_live: &[String], all: bool) -> Result<()> {
     let cfg = Config::load_or_init()?;
     let repo = PathBuf::from(&cfg.profiles_repo);
     let profile_dir = repo.join(name);
@@ -207,41 +207,109 @@ fn cmd_new(name: &str, from_live: &[String]) -> Result<()> {
     let xdg = switch::xdg_config_home()?;
     let mut manifest_files = Vec::new();
 
-    for live_path in from_live {
-        let target_path = xdg.join(live_path);
-        if !target_path.exists() && !target_path.is_symlink() {
-            bail!("live file `{}` does not exist at {}", live_path, target_path.display());
+    if all {
+        // Common config directories to capture
+        let common_configs = [
+            "hypr",
+            "quickshell",
+            "waybar",
+            "sway",
+            "niri",
+            "kitty",
+            "alacritty",
+            "foot",
+            "rofi",
+            "wofi",
+            "mako",
+            "dunst",
+            "eww",
+            "ags",
+            "waypaper",
+            "swww",
+        ];
+
+        for config_dir in common_configs {
+            let src_dir = xdg.join(config_dir);
+            if src_dir.exists() && src_dir.is_dir() {
+                // Copy all files from this config directory
+                let dest_dir = profile_dir.join(config_dir);
+                ensure_dir(&dest_dir)?;
+                util::copy_dir_recursive(&src_dir, &dest_dir)?;
+
+                // Add all files to manifest
+                let files = util::walk_files(&src_dir)?;
+                for rel_path in files {
+                    manifest_files.push(manifest::FileMapping {
+                        source: format!("{}/{}", config_dir, rel_path.display()),
+                        target: format!("{}/{}", config_dir, rel_path.display()),
+                    });
+                }
+            }
         }
-        // Copy file into profile_dir using same relative path
-        let dest = profile_dir.join(live_path);
-        if let Some(parent) = dest.parent() {
-            ensure_dir(parent)?;
+
+        // Also check for individual config files in XDG_CONFIG_HOME root
+        if let Ok(entries) = std::fs::read_dir(&xdg) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let file_name = path.file_name().unwrap().to_string_lossy().to_string();
+                    // Skip dot-switch's own config
+                    if file_name == "dot-switch" {
+                        continue;
+                    }
+                    let dest = profile_dir.join(&file_name);
+                    std::fs::copy(&path, &dest)?;
+                    manifest_files.push(manifest::FileMapping {
+                        source: file_name.clone(),
+                        target: file_name,
+                    });
+                }
+            }
         }
-        let meta = std::fs::symlink_metadata(&target_path)?;
-        if meta.file_type().is_symlink() {
-            // Resolve and copy the underlying file
-            let resolved = std::fs::canonicalize(&target_path)
-                .with_context(|| format!("canonicalize {}", target_path.display()))?;
-            std::fs::copy(&resolved, &dest)?;
-        } else if meta.is_dir() {
-            util::copy_dir_recursive(&target_path, &dest)?;
-        } else {
-            std::fs::copy(&target_path, &dest)?;
+
+        if manifest_files.is_empty() {
+            println!("No existing config files found to capture.");
         }
-        manifest_files.push(manifest::FileMapping {
-            source: live_path.clone(),
-            target: live_path.clone(),
-        });
+    } else {
+        // Explicit --from-live paths (original behavior)
+        for live_path in from_live {
+            let target_path = xdg.join(live_path);
+            if !target_path.exists() && !target_path.is_symlink() {
+                bail!("live file `{}` does not exist at {}", live_path, target_path.display());
+            }
+            // Copy file into profile_dir using same relative path
+            let dest = profile_dir.join(live_path);
+            if let Some(parent) = dest.parent() {
+                ensure_dir(parent)?;
+            }
+            let meta = std::fs::symlink_metadata(&target_path)?;
+            if meta.file_type().is_symlink() {
+                // Resolve and copy the underlying file
+                let resolved = std::fs::canonicalize(&target_path)
+                    .with_context(|| format!("canonicalize {}", target_path.display()))?;
+                std::fs::copy(&resolved, &dest)?;
+            } else if meta.is_dir() {
+                util::copy_dir_recursive(&target_path, &dest)?;
+            } else {
+                std::fs::copy(&target_path, &dest)?;
+            }
+            manifest_files.push(manifest::FileMapping {
+                source: live_path.clone(),
+                target: live_path.clone(),
+            });
+        }
     }
 
     let manifest = manifest::Manifest {
         name: name.to_string(),
         description: format!("Captured by `dot-switch new` on {}", chrono::Utc::now().to_rfc3339()),
         files: manifest_files,
+        on_enter: None,
+        on_exit: None,
     };
     let raw = toml::to_string_pretty(&manifest)?;
     std::fs::write(profile_dir.join("dot-switch.toml"), raw)?;
-    println!("Created profile `{}` at {}", name, profile_dir.display());
+    println!("Created profile `{}` at {} with {} file(s).", name, profile_dir.display(), manifest.files.len());
     println!("Run `dot-switch use {}` to apply it.", name);
     Ok(())
 }

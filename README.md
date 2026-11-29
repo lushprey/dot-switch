@@ -192,6 +192,12 @@ The user is free to organize the profile dir however they like — the manifest 
 name = "my-setup"
 description = "Laptop + dark theme"
 
+# Optional: command to run when entering this profile (after symlinks are created)
+on_enter = "notify-send 'Switched to my-setup'"
+
+# Optional: command to run when exiting this profile (before symlinks are removed)
+on_exit = "pkill -USR1 my-daemon"
+
 # Each entry maps a source file (inside this profile dir) to a target in $XDG_CONFIG_HOME.
 [[files]]
 source = "hypr/hyprland.conf"
@@ -205,6 +211,29 @@ target = "quickshell/config.qml"
 source = "waybar/config"
 target = "waybar/config"
 ```
+
+### Profile Hooks (`on_enter` / `on_exit`)
+
+Each profile can define optional shell commands that run during profile switches:
+
+| Field | When it runs |
+|---|---|
+| `on_enter` | After the new profile's symlinks are created |
+| `on_exit` | Before the old profile's symlinks are removed |
+
+These are useful for:
+- Sending notifications when switching profiles
+- Restarting daemons that don't auto-reload config
+- Running custom scripts to adjust system state
+
+**Order of operations during `dot-switch use <new>`:**
+1. Run `on_exit` hook of the **previous** profile (if any)
+2. Back up current files
+3. Create new symlinks
+4. Run `on_enter` hook of the **new** profile
+5. Run enabled reload presets (if any files match)
+
+Commands run via `sh -c`, so you can use shell features like pipes, variables, etc. If a hook fails, a warning is printed but the switch continues.
 
 `source` and `target` must be relative paths. `target` is interpreted relative to `$XDG_CONFIG_HOME`. The `new --from-live` command writes a manifest with `source == target` for each captured file.
 
