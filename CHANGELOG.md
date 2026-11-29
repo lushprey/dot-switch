@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+- `on_exit` hooks now run when switching away from a profile: `dot-switch use`, the TUI, and `dot-switch revert` now pass the previously-active profile to the switch engine (previously `None` was always passed, so `on_exit` never fired).
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

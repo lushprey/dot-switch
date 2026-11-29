@@ -174,6 +174,65 @@ target = "b/2.qml"
 }
 
 #[test]
+fn test_on_exit_hook_runs_when_switching_away() {
+    let (_guard, tmp, xdg_config, _xdg_state) = setup();
+    let marker = tmp.path().join("on-exit-ran");
+
+    let profiles_repo = xdg_config.join("dot-switch").join("profiles");
+
+    // "dark" declares an on_exit hook that touches a marker file.
+    fs::create_dir_all(profiles_repo.join("dark")).unwrap();
+    fs::write(profiles_repo.join("dark").join("a.conf"), "# dark").unwrap();
+    fs::write(
+        profiles_repo.join("dark").join("dot-switch.toml"),
+        format!(
+            r#"
+name = "dark"
+on_exit = "touch '{}'"
+[[files]]
+source = "a.conf"
+target = "a.conf"
+"#,
+            marker.display()
+        ),
+    )
+    .unwrap();
+
+    // "light" has no hooks.
+    fs::create_dir_all(profiles_repo.join("light")).unwrap();
+    fs::write(profiles_repo.join("light").join("a.conf"), "# light").unwrap();
+    fs::write(
+        profiles_repo.join("light").join("dot-switch.toml"),
+        r#"
+name = "light"
+[[files]]
+source = "a.conf"
+target = "a.conf"
+"#,
+    )
+    .unwrap();
+
+    let mut cfg = dot_switch::config::Config::default();
+    cfg.profiles_repo = profiles_repo.to_string_lossy().into_owned();
+
+    let opts = dot_switch::switch::SwitchOptions::default();
+
+    // First switch: no previous profile → on_exit must not run.
+    let _r = dot_switch::switch::apply_profile(&cfg, "dark", &opts, None).unwrap();
+    assert!(!marker.exists(), "on_exit should not run with no previous profile");
+
+    // Switch away from "dark" → its on_exit hook must run before the switch.
+    let report = dot_switch::switch::apply_profile(&cfg, "light", &opts, Some("dark")).unwrap();
+    assert!(marker.exists(), "on_exit hook for 'dark' should run when switching away");
+    assert_eq!(report.profile, "light");
+
+    // The switch itself still completed after the hook.
+    let live = xdg_config.join("a.conf");
+    assert!(live.is_symlink());
+    assert_eq!(fs::read_to_string(live).unwrap(), "# light");
+}
+
+#[test]
 fn test_dry_run_does_not_write() {
     let (_guard, _tmp, xdg_config, _xdg_state) = setup();
     let profiles_repo = xdg_config.join("dot-switch").join("profiles");

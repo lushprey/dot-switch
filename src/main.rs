@@ -35,7 +35,9 @@ fn run_tui() -> Result<()> {
     if let Some(name) = selected {
         println!("Switching to `{}`...", name);
         let opts = SwitchOptions::default();
-        let report = apply_profile(&cfg, &name, &opts, None)?;
+        // The profile being switched away from — its `on_exit` hook runs first.
+        let previous_profile: Option<String> = state::State::load()?.current;
+        let report = apply_profile(&cfg, &name, &opts, previous_profile.as_deref())?;
         println!("{}", report.summary_line());
         for f in &report.files {
             let mark = match f.outcome {
@@ -109,7 +111,20 @@ fn cmd_use(
         force_reload,
         no_reload,
     };
-    let report = apply_profile(&cfg, name, &opts, None)?;
+    // Which profile are we leaving? Its `on_exit` hook runs before the symlinks
+    // are removed. Dry-runs and re-selecting the current profile are no-ops,
+    // so no exit hook runs in those cases.
+    let previous_profile: Option<String> = if dry_run {
+        None
+    } else {
+        let state = state::State::load()?;
+        if state.current.as_deref() == Some(name) {
+            None
+        } else {
+            state.current.clone()
+        }
+    };
+    let report = apply_profile(&cfg, name, &opts, previous_profile.as_deref())?;
     println!("{}", report.summary_line());
     for f in &report.files {
         let mark = match f.outcome {
@@ -179,7 +194,13 @@ fn cmd_current() -> Result<()> {
 fn cmd_revert(dry_run: bool) -> Result<()> {
     let cfg = Config::load_or_init()?;
     cfg.validate()?;
-    match revert(&cfg, dry_run, None)? {
+    // The profile being reverted from — its `on_exit` hook runs before the switch.
+    let previous_profile: Option<String> = if dry_run {
+        None
+    } else {
+        state::State::load()?.current
+    };
+    match revert(&cfg, dry_run, previous_profile.as_deref())? {
         Some(report) => {
             println!("Reverted to `{}`.", report.profile);
             println!("{}", report.summary_line());
