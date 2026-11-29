@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2025-11-29
+
+### Added
+- `delete` command to remove profiles (`dot-switch delete <name> [--force]`)
+- Auto-backup on every profile switch (not just with `--backup`)
+- Backup pruning now always keeps at least one backup (most recent)
+- Profile hooks: `on_enter` and `on_exit` fields in `dot-switch.toml` manifest
+- `--all` flag for `dot-switch new` to capture all common config directories
+- Build instructions in README
+
+### Changed
+- `init` now creates a `default` profile with current config automatically
+- `--backup` flag now controls backup output display (backups always created)
+- `new` command requires explicit `--from-live` paths unless `--all` is used
+
+### Fixed
+- Various documentation updates for new features
+
 ## [0.1.0] - 2025-01-01
 
 ### Added
@@ -30,5 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `--backup` snapshots before each switch.
 - 20-entry history ring buffer in `state.json`.
 
-[Unreleased]: https://github.com/lushprey/dot-switch/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lushprey/dot-switch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/lushprey/dot-switch/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lushprey/dot-switch/releases/tag/v0.1.0
